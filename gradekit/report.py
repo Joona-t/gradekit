@@ -70,12 +70,20 @@ def build_report(ctx) -> str:
     src = "image" if info["kind"] == "image" else f"video frame @ {info['t']:.2f}s"
     L.append(_c(f"gradekit  —  {ctx['input']}  ({src})", "bold"))
     L.append(_c("─" * 64, "dim"))
-    L.append(
-        "The .cube bakes: White Balance + Exposure + gentle Contrast.\n"
-        "Drop it into Lumetri → Creative → Look. Values tagged "
-        + _c("[baked]", "dim") + " are already in the\nLUT (shown so you can understand/tweak it); "
-        + _c("[dial]", "dim") + " values are extra moves to add by hand."
-    )
+    if ctx.get("report_only"):
+        L.append(
+            "Report-only mode: no LUT, preview, or decision log was written.\n"
+            "A generated .cube would bake White Balance + Exposure + gentle Contrast. Values "
+            "tagged " + _c("[baked]", "dim") + " describe that prospective LUT; "
+            + _c("[dial]", "dim") + " values are extra moves to add by hand."
+        )
+    else:
+        L.append(
+            "The .cube bakes: White Balance + Exposure + gentle Contrast.\n"
+            "Drop it into Lumetri → Creative → Look. Values tagged "
+            + _c("[baked]", "dim") + " are already in the\nLUT (shown so you can understand/tweak it); "
+            + _c("[dial]", "dim") + " values are extra moves to add by hand."
+        )
 
     # ---- white balance ----
     L.append(_section("WHITE BALANCE", f"method: {wb.method} · confidence: {wb.confidence}"))
@@ -162,16 +170,22 @@ def build_report(ctx) -> str:
                                 "to nudge hue toward ~30°.)", "dim"))
 
     # ---- outputs ----
-    L.append(_section("LUT"))
-    if ctx["lut_ok"]:
-        L.append("  " + _ok(f"wrote {ctx['lut_path']}  "
-                            f"({ctx['lut_size']}×{ctx['lut_size']}×{ctx['lut_size']}, "
-                            f"{ctx['lut_rows']} rows, format valid)"))
+    if ctx.get("report_only"):
+        L.append(_section("OUTPUT"))
+        L.append("  " + _ok("report complete; no files written"))
     else:
-        L.append("  " + _bad(f"LUT validation FAILED for {ctx['lut_path']}: {ctx.get('lut_problems')}"))
-    if ctx.get("preview_path"):
-        L.append(_section("PREVIEW"))
-        L.append("  " + _ok(f"wrote {ctx['preview_path']}  (before | after, after = baked LUT applied)"))
+        L.append(_section("LUT"))
+        if ctx["lut_ok"]:
+            L.append("  " + _ok(f"wrote {ctx['lut_path']}  "
+                                f"({ctx['lut_size']}×{ctx['lut_size']}×{ctx['lut_size']}, "
+                                f"{ctx['lut_rows']} rows, format valid)"))
+        else:
+            L.append("  " + _bad(f"LUT validation FAILED for {ctx['lut_path']}: "
+                                  f"{ctx.get('lut_problems')}"))
+        if ctx.get("preview_path"):
+            L.append(_section("PREVIEW"))
+            L.append("  " + _ok(f"wrote {ctx['preview_path']}  "
+                                 "(before | after, after = baked LUT applied)"))
 
     return "\n".join(L) + "\n"
 

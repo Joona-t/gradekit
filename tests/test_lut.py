@@ -1,3 +1,5 @@
+import io
+
 import numpy as np
 
 from gradekit import lut
@@ -24,6 +26,23 @@ def test_cube_format_valid(tmp_path):
     assert ok, problems
     assert size_seen == 33
     assert rows_seen == 33 ** 3
+
+
+def test_cube_file_apis_leave_caller_owned_handle_open():
+    size = 5
+    cube = lut.build_lut(size, (1.0, 1.0, 1.0), 0.0, 0.0)
+    handle = io.StringIO()
+
+    rows = lut.write_cube_file(handle, cube, size)
+    assert rows == size ** 3
+    assert not handle.closed
+
+    handle.seek(0)
+    ok, size_seen, rows_seen, problems = lut.validate_cube_file(handle)
+    assert ok, problems
+    assert size_seen == size
+    assert rows_seen == size ** 3
+    assert not handle.closed
 
 
 def test_cube_has_expected_header(tmp_path):

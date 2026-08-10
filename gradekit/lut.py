@@ -73,9 +73,13 @@ def build_lut(size: int, gains, exposure_stops: float, contrast: float) -> np.nd
     return apply_pipeline_encoded(grid_rgb, gains, exposure_stops, contrast)
 
 
-def write_cube(path: str, lut_bgr: np.ndarray, size: int, title: str = "gradekit look") -> int:
-    """Write a .cube file. `lut_bgr` is the (size,size,size,3) array from build_lut.
-    Returns the number of data rows written (should equal size**3)."""
+def write_cube_file(handle, lut_bgr: np.ndarray, size: int,
+                    title: str = "gradekit look") -> int:
+    """Write a .cube to an open text file without closing it.
+
+    `lut_bgr` is the (size,size,size,3) array from build_lut. Returns the number
+    of data rows written (should equal size**3).
+    """
     rows = lut_bgr.reshape(-1, 3)   # C-order flatten => red fastest, matching .cube
     lines = [
         f'TITLE "{title}"',
@@ -85,50 +89,54 @@ def write_cube(path: str, lut_bgr: np.ndarray, size: int, title: str = "gradekit
     ]
     # 6 decimals is plenty of precision for an 8/10-bit display pipeline.
     lines.extend(f"{r:.6f} {g:.6f} {b:.6f}" for r, g, b in rows)
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
+    handle.write("\n".join(lines) + "\n")
     return rows.shape[0]
 
 
-def validate_cube(path: str):
-    """Parse a .cube and sanity-check it. Returns (ok, size, n_rows, problems[]).
+def write_cube(path: str, lut_bgr: np.ndarray, size: int, title: str = "gradekit look") -> int:
+    """Write a .cube path, preserving the original path-based API."""
+    with open(path, "w") as handle:
+        return write_cube_file(handle, lut_bgr, size, title=title)
+
+
+def validate_cube_file(handle):
+    """Parse an open text .cube file without closing it.
 
     Checks: a LUT_3D_SIZE line exists; the data-row count equals size**3; every value is a
-    finite float in [0,1]. This is the format check the build runs before declaring done.
+    finite float in [0,1]. Returns (ok, size, n_rows, problems[]).
     """
     problems = []
     size = None
     data_rows = 0
     bad_values = 0
 
-    with open(path) as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            upper = line.upper()
-            if upper.startswith("LUT_3D_SIZE"):
-                try:
-                    size = int(line.split()[1])
-                except (IndexError, ValueError):
-                    problems.append("LUT_3D_SIZE line is malformed")
-                continue
-            if upper.startswith(("TITLE", "DOMAIN_MIN", "DOMAIN_MAX", "LUT_1D_SIZE")):
-                continue
-            # Anything else should be three floats.
-            parts = line.split()
-            if len(parts) != 3:
-                problems.append(f"data line is not 3 numbers: {line!r}")
-                continue
+    for raw in handle:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        upper = line.upper()
+        if upper.startswith("LUT_3D_SIZE"):
             try:
-                vals = [float(p) for p in parts]
-            except ValueError:
-                problems.append(f"non-numeric data line: {line!r}")
-                continue
-            data_rows += 1
-            for v in vals:
-                if not np.isfinite(v) or v < -1e-6 or v > 1.0 + 1e-6:
-                    bad_values += 1
+                size = int(line.split()[1])
+            except (IndexError, ValueError):
+                problems.append("LUT_3D_SIZE line is malformed")
+            continue
+        if upper.startswith(("TITLE", "DOMAIN_MIN", "DOMAIN_MAX", "LUT_1D_SIZE")):
+            continue
+        # Anything else should be three floats.
+        parts = line.split()
+        if len(parts) != 3:
+            problems.append(f"data line is not 3 numbers: {line!r}")
+            continue
+        try:
+            vals = [float(p) for p in parts]
+        except ValueError:
+            problems.append(f"non-numeric data line: {line!r}")
+            continue
+        data_rows += 1
+        for v in vals:
+            if not np.isfinite(v) or v < -1e-6 or v > 1.0 + 1e-6:
+                bad_values += 1
 
     if size is None:
         problems.append("missing LUT_3D_SIZE header")
@@ -140,6 +148,12 @@ def validate_cube(path: str):
         problems.append(f"{bad_values} value(s) outside [0,1] or non-finite")
 
     return (len(problems) == 0, size, data_rows, problems)
+
+
+def validate_cube(path: str):
+    """Validate a .cube path, preserving the original path-based API."""
+    with open(path) as handle:
+        return validate_cube_file(handle)
 
 
 def apply_lut_trilinear(img_encoded: np.ndarray, lut_bgr: np.ndarray, size: int) -> np.ndarray:
