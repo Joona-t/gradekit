@@ -2,6 +2,34 @@
 
 Running log of defects found and fixes/iterations landed. Newest first.
 
+## BUG-005 — Output paths could overwrite source media or prior artifacts (2026-08-10)
+**What could hurt:** `--lut` and `--preview` accepted arbitrary destinations and wrote directly
+with truncating file operations. A typo such as `--lut clip.mov` or `--preview frame.png` could
+replace the input after gradekit had read it. Ordinary existing LUTs/previews were also silently
+overwritten before LUT validation, contradicting the documented "never overwrites source media"
+contract.
+**Root cause:** output paths had no canonical collision/no-clobber preflight, and generators wrote
+straight to final destinations instead of staging a complete artifact first.
+**Fix:** version 0.1.4 adds a staged safe-output layer. Input/LUT/preview aliases (including
+symlinks) are rejected; existing outputs require explicit `--force`; directories remain forbidden;
+LUT and preview generation happens at sibling temporary paths; the staged LUT validates before any
+publication. Native atomic no-replace/swap renames ensure a destination that appears concurrently
+is never overwritten; unsupported platforms/filesystems fail safely. With `--force`, the prior output
+is retained at the reported hidden staging path for manual cleanup. Handled multi-output publication
+errors trigger best-effort rollback without unlinking or overwriting pathnames. If a destination
+changes concurrently,
+the command fails rather than overwrite it and preserves the prior-output backup for recovery when
+restoration is unsafe. Interruption or power loss can still leave hidden sibling recovery/staging
+files named like `.<output>.gradekit-stage-*` or `.<output>.gradekit-rollback-*`.
+`--report-only` now performs analysis without writing a LUT, preview, or decision-ledger entry.
+**Prevention:** all future derived artifacts must use `safeoutput.OutputTransaction`,
+descriptor-owned sibling staging, and its guarded `publish()` operation rather than opening a user
+destination directly. Regression tests
+cover source collisions, symlinks, no-clobber and atomic-rename failure, forced replacement,
+validation/staging failure, best-effort rollback and concurrent-change recovery backups, and
+report-only behavior. Publication must never be documented as crash-proof or as guaranteeing
+multi-file rollback across interruption or power loss.
+
 ## ITER-004 — Warn when the source is HDR (HLG/PQ) — the real blow-out root cause (2026-06-25)
 **What hurt:** the same IMG_7889 talking-head was graded with gradekit and the cube looked PERFECT in
 an ffmpeg `lut3d` render (measured blown%=0.00, p99.5≈0.85) — but the IDENTICAL cube applied in Premiere

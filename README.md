@@ -95,13 +95,42 @@ pipx install .
 ```
 gradekit analyze <input>                       # video or image
   --t 5.0                  # grab the frame at 5.0s (video only; default ~10% in)
+  --brightest 9            # sample across the clip and grade the brightest frame
   --neutral x,y,w,h        # a region you KNOW should read neutral white/gray
   --skin x,y,w,h           # optional skin sample region
   --lut out.cube           # output LUT path (default: ./<input-stem>.cube)
   --size 33                # LUT cube size (default 33, min 2)
   --preview before_after.png
   --contrast 0.10          # gentle contrast strength baked into the LUT (0 = none)
+  --force                  # explicitly replace existing LUT/preview outputs
+  --report-only            # analyze without writing files or the decision log
 ```
+
+### Output safety
+
+gradekit is **no-clobber by default**. It refuses to replace an existing LUT or preview
+unless you pass `--force`, and it **always** refuses any output path that resolves to the
+input media (including through a symlink). LUT and preview files are generated at hidden
+sibling staging paths, and the LUT is validated before publication. Safe publication uses native
+atomic no-replace/swap renames, so a destination that appears concurrently is never overwritten.
+This requires a supported Unix platform/filesystem (macOS uses `renameatx_np`; Linux uses
+`renameat2`); unsupported destinations fail safely before replacing an entry.
+
+With `--force`, the new artifact atomically swaps with the prior output. The prior output is
+intentionally retained at the hidden staging path and its exact recovery path is printed as a
+warning. GradeKit never auto-deletes that backup, because a concurrent process could substitute a
+different file immediately before deletion. Inspect it, then remove it manually when satisfied.
+
+For handled publication errors, gradekit attempts a **best-effort rollback** of artifacts
+already published by that run. If a destination changes concurrently, gradekit fails rather
+than overwrite the new entry and preserves its prior-output backup for manual recovery when
+it cannot safely restore it. This is not a crash-proof multi-file transaction: interruption
+or power loss can leave hidden recovery/staging files beside an output, currently named like
+`.<output>.gradekit-stage-*` or `.<output>.gradekit-rollback-*`; inspect those files before
+removing them.
+
+Use `--report-only` when you only want the diagnosis. It writes no LUT, preview, or decision
+ledger entry and cannot be combined with `--lut`, `--preview`, or `--force`.
 
 ### Finding `x,y,w,h`
 
@@ -120,6 +149,9 @@ gradekit analyze take2.mov --t 12 --neutral 100,100,60,60 --skin 640,360,50,50
 
 # No neutral patch? It falls back to a gray-world auto-WB guess (lower confidence):
 gradekit analyze clip.mp4
+
+# Inspect a clip without writing any output:
+gradekit analyze clip.mp4 --brightest --report-only
 ```
 
 ---

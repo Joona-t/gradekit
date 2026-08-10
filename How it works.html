@@ -403,14 +403,29 @@ gradekit analyze shot.mp4</pre></div>
         <thead><tr><th>Flag</th><th>Default</th><th>What it does</th></tr></thead>
         <tbody>
           <tr><td><code>--t&nbsp;SECONDS</code></td><td>~10% in</td><td>Timestamp of the frame to grab (video only).</td></tr>
+          <tr><td><code>--brightest&nbsp;[N]</code></td><td>—</td><td>Sample N frames (9 when omitted) and grade the brightest frame. Ignored when <code>--t</code> is given.</td></tr>
           <tr><td><code>--neutral&nbsp;x,y,w,h</code></td><td>—</td><td>A region you <em>know</em> should read neutral. Drives precise white balance. Pixels from the top-left; a gray card or white wall is ideal.</td></tr>
           <tr><td><code>--skin&nbsp;x,y,w,h</code></td><td>auto</td><td>A skin sample region for the (diagnostic-only) skin check.</td></tr>
           <tr><td><code>--lut&nbsp;PATH</code></td><td><code>./&lt;stem&gt;.cube</code></td><td>Where to write the LUT.</td></tr>
           <tr><td><code>--size&nbsp;N</code></td><td><code>33</code></td><td>LUT cube size (min 2). 33 is the standard.</td></tr>
           <tr><td><code>--preview&nbsp;PATH</code></td><td>—</td><td>Write a before/after PNG.</td></tr>
           <tr><td><code>--contrast&nbsp;F</code></td><td><code>0.10</code></td><td>Strength of the gentle contrast S-curve baked in (0 = none).</td></tr>
+          <tr><td><code>--force</code></td><td>off</td><td>Explicitly replace existing LUT/preview outputs. Input-media collisions remain forbidden.</td></tr>
+          <tr><td><code>--report-only</code></td><td>off</td><td>Print the diagnosis without writing a LUT, preview, or decision log.</td></tr>
         </tbody>
       </table>
+      <div class="note"><strong>Safe output contract.</strong> Existing outputs are refused unless
+        <code>--force</code> is explicit. An output that resolves to the input media is always refused,
+        including through a symlink. Requested files are staged beside their destinations, and the LUT is
+        validated before publication. Safe publication uses native atomic no-replace/swap renames
+        (<code>renameatx_np</code> on macOS; <code>renameat2</code> on Linux); unsupported platforms or
+        filesystems fail safely before replacing an entry. With <code>--force</code>, the new artifact swaps
+        with the prior output, which is intentionally retained at the hidden staging path and reported as a
+        warning for manual cleanup. Handled publication errors trigger best-effort rollback. If a destination changes
+        concurrently, gradekit fails rather than overwrite it and preserves the prior-output backup for
+        recovery when safe restoration is impossible. Interruption or power loss can leave hidden sibling
+        recovery/staging files such as <code>.&lt;output&gt;.gradekit-stage-*</code> or
+        <code>.&lt;output&gt;.gradekit-rollback-*</code>; inspect them before removal.</div>
       <p><strong>Exit codes:</strong> <code>0</code> success, <code>1</code> the LUT failed its format
         validation, <code>2</code> a bad argument or a friendly error (missing file, no ffmpeg, …). Useful when
         scripting or letting an agent branch on the result.</p>
@@ -487,8 +502,10 @@ ffmpeg -i in.mp4 <span class="flag">-vf</span> lut3d=look.cube <span class="flag
       <ul>
         <li><strong>Invocation:</strong> a single subprocess, no interactivity, no prompts.</li>
         <li><strong>Reads:</strong> the input video/image (+ optional region coords).</li>
-        <li><strong>Writes:</strong> a <code>.cube</code> file (and optional preview PNG) — never overwrites
-          source media.</li>
+        <li><strong>Writes:</strong> a <code>.cube</code> file (and optional preview PNG). Existing outputs
+          require explicit <code>--force</code>; source-media collisions are always refused.</li>
+        <li><strong>Read-only mode:</strong> <code>--report-only</code> writes no LUT, preview, or decision
+          log entry.</li>
         <li><strong>Returns:</strong> the human-readable diagnosis on stdout + an exit code (0/1/2) to branch on.</li>
         <li><strong>Never</strong> touches the network. <strong>No API key. Ever.</strong> Transcription/grading
           are 100% local — an agent should not be asked to supply credentials.</li>
