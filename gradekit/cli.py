@@ -20,6 +20,7 @@ from . import exposure as exposure_mod
 from . import frameio
 from . import lut as lut_mod
 from . import report as report_mod
+from . import safeoutput as output_mod
 from . import skin as skin_mod
 from . import whitebalance as wb_mod
 
@@ -77,16 +78,29 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--preview", default=None, help="write a before/after PNG to this path")
     a.add_argument("--contrast", type=float, default=0.10,
                    help="gentle contrast S-curve strength baked into the LUT (default 0.10; 0 = none)")
+    a.add_argument("--force", action="store_true",
+                   help="atomically replace existing outputs and retain their hidden recovery "
+                        "backups (input collisions are never allowed)")
+    a.add_argument("--report-only", action="store_true",
+                   help="analyze and print the report without writing a LUT, preview, or decision log")
     return p
 
 
-def cmd_analyze(args) -> int:
-    if args.size < 2:
-        print("error: --size must be >= 2", file=sys.stderr)
-        return 2
+def _run_analysis(args, transaction: output_mod.OutputTransaction | None) -> int:
+    """Analyze one source and optionally stage/publish the requested derived artifacts."""
+    lut_path = transaction.targets[0].path if transaction is not None else None
+    preview_path = (
+        transaction.targets[1].path
+        if transaction is not None and len(transaction.targets) > 1
+        else None
+    )
 
-    # 1) Load a single frame as encoded RGB in [0,1]. --brightest grades the worst-case frame.
-    arr_encoded, info = frameio.load_frame(args.input, t=args.t, brightest=args.brightest)
+    # 1) Load a single frame as encoded RGB in [0,1]. A writing transaction uses the resolved
+    # source captured at preflight so retargeting the user's input symlink cannot change the media.
+    load_path = transaction.source_path if transaction is not None else args.input
+    arr_encoded, info = frameio.load_frame(load_path, t=args.t, brightest=args.brightest)
+    if transaction is not None:
+        transaction.assert_source_unchanged()
     img_linear = cs.srgb_to_linear(arr_encoded)
 
     # 2) White balance — neutral patch if given, else gray-world.
@@ -110,18 +124,32 @@ def cmd_analyze(args) -> int:
         if skin_result is None:
             skin_skipped = True
 
-    # 5) Bake the LUT (WB + exposure + gentle contrast) and validate it.
-    lut_path = args.lut or f"{os.path.splitext(os.path.basename(args.input))[0]}.cube"
-    lut_bgr = lut_mod.build_lut(args.size, wb.gains, ex.exposure_stops, args.contrast)
-    n_rows = lut_mod.write_cube(lut_path, lut_bgr, args.size, title="gradekit look")
-    ok, size_seen, rows_seen, problems = lut_mod.validate_cube(lut_path)
-
-    # 6) Optional before/after preview, rendered by applying the ACTUAL baked LUT.
-    preview_path = None
-    if args.preview is not None:
-        after = lut_mod.apply_lut_trilinear(arr_encoded, lut_bgr, args.size)
-        frameio.save_side_by_side(args.preview, arr_encoded, after)
-        preview_path = args.preview
+    # 5) Bake derived outputs into sibling temporary files. Nothing user-visible changes until
+    # every requested artifact has been generated and the staged LUT has validated.
+    ok = None
+    rows_seen = 0
+    problems = []
+    if transaction is not None:
+        lut_bgr = lut_mod.build_lut(args.size, wb.gains, ex.exposure_stops, args.contrast)
+        staged_lut = transaction.stage(transaction.targets[0])
+        with transaction.open_staged(staged_lut, "w") as handle:
+            lut_mod.write_cube_file(handle, lut_bgr, args.size, title="gradekit look")
+        with transaction.open_staged(staged_lut, "r") as handle:
+            ok, _size_seen, rows_seen, problems = lut_mod.validate_cube_file(handle)
+        if not ok:
+            # A malformed staged LUT is reported with exit 1 and never reaches its target.
+            preview_path = None
+        else:
+            # 6) Optional before/after preview, rendered from the ACTUAL staged LUT data.
+            if preview_path is not None:
+                staged_preview = transaction.stage(transaction.targets[1])
+                after = lut_mod.apply_lut_trilinear(arr_encoded, lut_bgr, args.size)
+                with transaction.open_staged(staged_preview, "wb") as handle:
+                    frameio.save_side_by_side_file(
+                        handle, arr_encoded, after, image_format="PNG"
+                    )
+            for warning in transaction.publish():
+                print(f"gradekit: warning: {warning}", file=sys.stderr)
 
     # 7) Report.
     ctx = {
@@ -130,16 +158,43 @@ def cmd_analyze(args) -> int:
         "lut_path": lut_path, "lut_size": args.size, "lut_rows": rows_seen,
         "lut_ok": ok, "lut_problems": problems,
         "preview_path": preview_path, "contrast": args.contrast,
+        "report_only": transaction is None,
     }
     report_mod.print_report(ctx)
-    _log_decision("gradekit", os.path.basename(args.input), "analyze",
-                  {"temperature": round(getattr(wb, "lumetri_temp", 0) or 0, 1),
-                   "tint": round(getattr(wb, "lumetri_tint", 0) or 0, 1),
-                   "wb_confidence": getattr(wb, "confidence", None),
-                   "exposure_stops": round(ex.exposure_stops, 2),
-                   "contrast": args.contrast, "lut": lut_path,
-                   "brightest": bool(getattr(args, "brightest", False)), "lut_ok": ok})
-    return 0 if ok else 1
+    if transaction is not None:
+        _log_decision("gradekit", os.path.basename(args.input), "analyze",
+                      {"temperature": round(getattr(wb, "lumetri_temp", 0) or 0, 1),
+                       "tint": round(getattr(wb, "lumetri_tint", 0) or 0, 1),
+                       "wb_confidence": getattr(wb, "confidence", None),
+                       "exposure_stops": round(ex.exposure_stops, 2),
+                       "contrast": args.contrast, "lut": lut_path,
+                       "brightest": bool(getattr(args, "brightest", False)), "lut_ok": ok})
+    return 0 if transaction is None or ok else 1
+
+
+def cmd_analyze(args) -> int:
+    if args.size < 2:
+        print("error: --size must be >= 2", file=sys.stderr)
+        return 2
+
+    if args.report_only and (args.lut is not None or args.preview is not None or args.force):
+        raise ValueError("--report-only cannot be combined with --lut, --preview, or --force")
+
+    if args.report_only:
+        return _run_analysis(args, transaction=None)
+
+    # Resolve and validate every destination before reading the input. Normal operation is
+    # no-clobber; --force permits replacing derived artifacts but never the source itself.
+    requested_lut = args.lut or f"{os.path.splitext(os.path.basename(args.input))[0]}.cube"
+    output_specs = [output_mod.OutputSpec("LUT", requested_lut)]
+    if args.preview is not None:
+        output_specs.append(output_mod.OutputSpec("preview", args.preview))
+    transaction = output_mod.OutputTransaction(args.input, output_specs, force=args.force)
+    try:
+        return _run_analysis(args, transaction)
+    finally:
+        for warning in transaction.close():
+            print(f"gradekit: warning: {warning}", file=sys.stderr)
 
 
 def main(argv=None) -> int:
@@ -152,7 +207,7 @@ def main(argv=None) -> int:
         return 1
     try:
         return cmd_analyze(args)
-    except (FileNotFoundError, ValueError, RuntimeError) as e:
+    except (OSError, ValueError, RuntimeError) as e:
         # Friendly one-line errors instead of a traceback for the common failure modes.
         print(f"gradekit: {e}", file=sys.stderr)
         return 2

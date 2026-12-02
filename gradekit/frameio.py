@@ -228,15 +228,35 @@ def crop_region(arr: np.ndarray, region) -> np.ndarray:
     return patch
 
 
-def save_image_rgb(path: str, arr01: np.ndarray) -> None:
-    """Write a float [0,1] RGB array to an 8-bit image (rounding, not truncating)."""
+def _image_rgb(arr01: np.ndarray) -> Image.Image:
+    """Convert a float [0,1] RGB array to a rounded 8-bit Pillow image."""
     u8 = (np.clip(arr01, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-    Image.fromarray(u8, "RGB").save(path)
+    return Image.fromarray(u8, "RGB")
+
+
+def save_image_rgb_file(handle, arr01: np.ndarray, image_format="PNG") -> None:
+    """Write an RGB image to an open binary file without closing it."""
+    _image_rgb(arr01).save(handle, format=image_format)
+
+
+def save_image_rgb(path: str, arr01: np.ndarray) -> None:
+    """Write a float [0,1] RGB array to a path, preserving format inference."""
+    _image_rgb(arr01).save(path)
+
+
+def _side_by_side(before01: np.ndarray, after01: np.ndarray) -> np.ndarray:
+    """Build the before|after RGB array shared by path and file-object writers."""
+    H = before01.shape[0]
+    separator = np.ones((H, 8, 3), dtype=np.float64)
+    return np.concatenate([before01, separator, after01], axis=1)
+
+
+def save_side_by_side_file(handle, before01: np.ndarray, after01: np.ndarray,
+                           image_format="PNG") -> None:
+    """Write a before|after image to an open binary file without closing it."""
+    save_image_rgb_file(handle, _side_by_side(before01, after01), image_format=image_format)
 
 
 def save_side_by_side(path: str, before01: np.ndarray, after01: np.ndarray) -> None:
     """Write a before|after PNG with a thin white separator between the two halves."""
-    H = before01.shape[0]
-    separator = np.ones((H, 8, 3), dtype=np.float64)
-    combo = np.concatenate([before01, separator, after01], axis=1)
-    save_image_rgb(path, combo)
+    save_image_rgb(path, _side_by_side(before01, after01))
