@@ -41,10 +41,10 @@ LUT
 
 ---
 
-## Companion: `premiere-grade-bot` (Claude Code skill)
+## Companion: `premiere-grade-bot` (AI skill)
 
 gradekit tells you the fix and bakes the LUT; **premiere-grade-bot** *applies* it in Adobe
-Premiere Pro for you, hands-free, via screen automation. It's a Claude Code skill (uses the
+Premiere Pro for you, hands-free, via screen automation. It's an AI skill (uses the
 computer-use tools) that:
 
 - creates an **adjustment layer** spanning the whole sequence,
