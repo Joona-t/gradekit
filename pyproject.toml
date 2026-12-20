@@ -8,13 +8,13 @@ version = "0.1.3"
 description = "Local CLI color-analysis tool that diagnoses a frame and bakes the fix into an editor-agnostic .cube LUT (Premiere, Resolve, FCP, ffmpeg…)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
 authors = [{ name = "Joona" }]
 dependencies = [
     "numpy>=1.24",
     "Pillow>=10.0",
 ]
-
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 [project.optional-dependencies]
 # `pip install .[face]` upgrades automatic face detection. Not required.
 face = ["opencv-python>=4.8"]

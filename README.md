@@ -196,4 +196,4 @@ neutral patch reads neutral, that clipping is detected, and that the `.cube` is 
 
 ## License
 
-MIT.
+MITNC-1.0.
